@@ -88,7 +88,7 @@ dsh plugin --profile desktop remove workbuddy-global-checkin
 
 ### 设置页
 
-重启 DSH 后，在 **设置** 左侧导航出现「WorkBuddy国际版签到」（英文界面为 "WorkBuddy Global Check-in"），面板包括：
+重启 DSH 后，在 **设置** 左侧导航出现「WorkBuddy Ai签到」，面板标题同为「WorkBuddy Ai签到」，包括：
 
 - **头部**：图标、标题、自动签到开关。
 - **汇总卡**：今日已签 x/y、今日签到积分、可用积分合计（真实可用额度，四舍五入为整数）、下次自动签到。
