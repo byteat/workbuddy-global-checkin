@@ -1,6 +1,6 @@
 {
   "name": "workbuddy-global-checkin",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "description": "WorkBuddy 国际版自动签到：配合 dsh-connect-workbuddy 读取国际版账号，每日统一签到领积分并显示真实可用积分，无需切换账号，不修改登录态。",
   "keywords": [
     "dsh-plugin",
