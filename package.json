@@ -1,0 +1,61 @@
+{
+  "name": "workbuddy-global-checkin",
+  "version": "1.1.0",
+  "description": "WorkBuddy 国际版自动签到：配合 dsh-connect-workbuddy 读取国际版账号，每日统一签到领积分并显示真实可用积分，无需切换账号，不修改登录态。",
+  "keywords": [
+    "dsh-plugin",
+    "deepseek-harness",
+    "workbuddy",
+    "checkin",
+    "credits",
+    "global"
+  ],
+  "type": "module",
+  "license": "MIT",
+  "main": "lib/index.js",
+  "icon": "icon.svg",
+  "exports": {
+    ".": "./lib/index.js",
+    "./client": "./lib/client.js",
+    "./core": "./lib/core.js",
+    "./package.json": "./package.json"
+  },
+  "bin": {
+    "workbuddy-global-checkin": "lib/bin.js"
+  },
+  "files": [
+    "lib",
+    "README.md",
+    "cordis.patch.yml",
+    "icon.svg",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.mjs",
+    "check": "node --check lib/index.js && node --check lib/client.js && node --check lib/core.js && node --check lib/bin.js"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-settings",
+        "@deepseek-ai/dsh-client-ui-slots",
+        "@deepseek-ai/dsh-client-locale"
+      ],
+      "platform": "web"
+    }
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/byteat/workbuddy-global-checkin.git"
+  },
+  "homepage": "https://github.com/byteat/workbuddy-global-checkin#readme",
+  "bugs": {
+    "url": "https://github.com/byteat/workbuddy-global-checkin/issues"
+  }
+}

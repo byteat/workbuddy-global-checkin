@@ -1,0 +1,5 @@
+# workbuddy-global-checkin — DSH bundle patch.
+# Inserts the international check-in plugin into the profile tree.
+- insert:
+    - id: workbuddy-global-checkin
+      name: workbuddy-global-checkin
