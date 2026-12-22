@@ -423,6 +423,98 @@ test("a failing balance lookup never fails a check-in", async () => {
   assert.equal(result.summary.failed, 0);
 });
 
+test("accounts already checked in today skip check-in status reads and only refresh the balance", async () => {
+  const home = tempDir("wbgc-skip-");
+  try {
+    const vaultDir = path.join(home, "workbuddy-vault", "global");
+    const nowSec = Math.floor(Date.now() / 1000);
+    makeVaultAccount(vaultDir, {
+      id: "acct_alpha",
+      name: "Alpha",
+      accessToken: "TOKEN_ALPHA",
+      uid: "uid-a",
+      expiresAt: nowSec + 86400 * 30,
+    });
+    let checkedToday = false;
+    let balance = 50;
+    const { fetchImpl, calls } = makeFetch({
+      "POST /v2/billing/meter/checkin-activity-status": () =>
+        ok(statusPayload({ today_checked_in: checkedToday, today_credit: checkedToday ? 25 : 0, total_credits: checkedToday ? 125 : 100 })),
+      "POST /v2/billing/meter/daily-checkin": () => {
+        checkedToday = true;
+        return ok({ credit: 25, streak_days: 3, is_streak_day: true });
+      },
+      [`POST ${USER_RESOURCE_PATH}`]: () => resourcePayload([creditPackage({ CapacityRemain: balance, CycleCapacityRemain: balance })]),
+    });
+    let nowMs = new Date(2026, 11, 22, 9, 0, 0).getTime();
+    const engine = createEngine({
+      dshHome: home,
+      fetchImpl,
+      wait: async () => {},
+      now: () => nowMs,
+      logger: { info() {}, warn() {}, error() {} },
+    });
+
+    const first = await engine.runCheckin({ trigger: "test" });
+    assert.equal(first.ok, true);
+    assert.equal(first.run.rows[0].status, "claimed");
+    assert.ok(calls.some((call) => call.pathname.endsWith("checkin-activity-status")));
+    assert.ok(calls.some((call) => call.pathname.endsWith("daily-checkin")));
+    assert.equal(engine.getState().summary.checkedIn, 1);
+    assert.equal(engine.getState().summary.availableCredits, 50);
+
+    // Second pass the same day: no status read, no claim, balance only, checked-in result kept.
+    calls.length = 0;
+    balance = 60;
+    nowMs += 3600_000;
+    const second = await engine.runCheckin({ trigger: "test" });
+    assert.equal(second.ok, true);
+    assert.equal(second.run.rows[0].status, "already");
+    assert.equal(second.run.rows[0].todayCredit, 25);
+    assert.equal(second.run.rows[0].availableCredits, 60);
+    assert.equal(second.run.summary.already, 1);
+    assert.equal(second.run.summary.todayCredits, 25);
+    assert.deepEqual(
+      calls.map((call) => call.pathname),
+      [USER_RESOURCE_PATH],
+      "only the balance endpoint may be called for an account already checked in today",
+    );
+    const viewAfterSecond = engine.getState();
+    assert.equal(viewAfterSecond.summary.checkedIn, 1);
+    assert.equal(viewAfterSecond.summary.availableCredits, 60);
+    assert.equal(viewAfterSecond.accounts[0].cached.todayCheckedIn, true);
+    assert.equal(viewAfterSecond.accounts[0].cached.todayCredit, 25);
+
+    // Manual refresh the same day: still no status read, only balance, badge stays checked.
+    calls.length = 0;
+    balance = 65;
+    nowMs += 3600_000;
+    const refreshed = await engine.refreshStatuses({});
+    assert.equal(refreshed.ok, true);
+    assert.deepEqual(calls.map((call) => call.pathname), [USER_RESOURCE_PATH]);
+    const viewAfterRefresh = engine.getState();
+    assert.equal(viewAfterRefresh.summary.checkedIn, 1);
+    assert.equal(viewAfterRefresh.summary.availableCredits, 65);
+    assert.equal(viewAfterRefresh.accounts[0].status, "checked");
+    assert.equal(viewAfterRefresh.accounts[0].cached.todayCredit, 25);
+
+    // After midnight the cached "checked today" no longer counts and status is read again.
+    nowMs = new Date(2026, 11, 23, 0, 30, 0).getTime();
+    const overnight = engine.getState();
+    assert.equal(overnight.summary.checkedIn, 0);
+    assert.equal(overnight.accounts[0].status, "pending");
+    assert.equal(overnight.accounts[0].cached.todayCheckedIn, false);
+    assert.equal(overnight.accounts[0].cached.todayCredit, 0);
+    checkedToday = false;
+    calls.length = 0;
+    await engine.refreshStatuses({});
+    assert.ok(calls.some((call) => call.pathname.endsWith("checkin-activity-status")), "new day must read check-in status again");
+    assert.equal(engine.getState().summary.checkedIn, 0);
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
 test("runCheckinForAccounts claims unchecked accounts, skips checked ones, and isolates failures", async () => {
   const nowMs = Date.now();
   const accounts = [
