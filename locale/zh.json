@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "WorkBuddy Ai签到",
+    "description": "WorkBuddy 国际版（workbuddy.ai / codebuddy.ai）账号每日自动签到：只读 dsh-connect-workbuddy 凭据库中的国际版账号，到设定时间一次为全部账号签到，支持启动补签与失败重试，展示真实可用积分，不切换账号、不修改登录态。"
+  }
+}

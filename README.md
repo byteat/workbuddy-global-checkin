@@ -163,6 +163,8 @@ workbuddy-global-checkin/
 ├── package.json          # DSH 插件清单（dsh.bundle.patch / dsh.client）
 ├── cordis.patch.yml      # 向 DSH 插入插件条目
 ├── icon.svg              # 设置页图标
+├── icons/                # 插件市场图标（GitHub 托管的 PNG：icon-180.png / icon-64.png）
+├── locale/               # 插件卡片元数据（en.json / zh.json 的 meta.title / meta.description）
 ├── lib/
 │   ├── core.js           # 纯 Node 引擎：vault 读取、请求头、签到、调度、状态（无 Cordis 依赖）
 │   ├── index.js          # 宿主插件：路由、Agent 工具、调度器生命周期
