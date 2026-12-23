@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "WorkBuddy Ai签到",
-    "description": "Daily check-in for WorkBuddy international (workbuddy.ai / codebuddy.ai) accounts. It reads the account list from the dsh-connect-workbuddy credential vault without modifying it, checks in every account in one pass at a configured hour with startup catch-up and retry on failure, shows real available credits, and never switches accounts or changes login state."
+    "description": "Daily check-in for WorkBuddy international (workbuddy.ai / codebuddy.ai) accounts. It reads the account list from the dsh-connect-workbuddy credential vault without modifying it, checks in every account in one pass at a random time within ±30 minutes of the selected hour with startup catch-up and retry on failure, shows real available credits, and never switches accounts or changes login state."
   }
 }
