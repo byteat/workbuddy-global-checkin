@@ -34,6 +34,7 @@ import {
   readDeviceSalt,
   readVaultAccounts,
   redact,
+  randomCheckinTargetFor,
   runCheckinForAccounts,
   selectAccounts,
 } from "../lib/core.js";
@@ -588,42 +589,90 @@ test("runCheckinForAccounts claims unchecked accounts, skips checked ones, and i
   assert.ok(calls.every((call) => call.pathname.startsWith("/v2/billing/meter/")));
 });
 
-test("scheduler runs once per day after the configured hour and retries failures", () => {
+test("scheduler uses one deterministic random time within ±30 min per local day", () => {
   const at = (hour, minute) => new Date(2026, 11, 22, hour, minute, 0, 0).getTime();
   const day = localDayKey(at(12, 0));
   const settings = { ...DEFAULT_SETTINGS, autoCheckin: true, checkinHour: 8, retryMinutes: 30 };
+  const target = randomCheckinTargetFor(at(12, 0), 8);
+  const lower = at(7, 30);
+  const upper = at(8, 30);
+  assert.ok(target >= lower && target <= upper, `target ${target} outside [${lower}, ${upper}]`);
 
-  const before = decideScheduler(at(7, 59), settings, null, 2);
+  const before = decideScheduler(target - 1, settings, null, 2, target);
   assert.equal(before.action, "idle");
   assert.equal(before.reason, "before-window");
-  assert.equal(before.nextRunAtMs, at(8, 0));
+  assert.equal(before.nextRunAtMs, target);
 
-  const due = decideScheduler(at(8, 0), settings, null, 2);
+  const due = decideScheduler(target, settings, null, 2, target);
   assert.equal(due.action, "run");
   assert.equal(due.reason, "scheduled");
 
-  const clean = { day, atMs: at(8, 0), accountCount: 2, summary: { failed: 0 } };
-  const done = decideScheduler(at(9, 0), settings, clean, 2);
+  // Repeated ticks and simulated restart never re-draw the same day's instant.
+  for (const minute of [0, 15, 30, 45, 59]) {
+    assert.equal(randomCheckinTargetFor(at(8, minute), 8), target);
+    const tick = decideScheduler(at(8, minute), settings, null, 2, target);
+    if (at(8, minute) < target) {
+      assert.equal(tick.reason, "before-window");
+      assert.equal(tick.nextRunAtMs, target);
+    } else {
+      assert.equal(tick.action, "run");
+    }
+  }
+
+  // Catch-up after the random instant.
+  const catchup = decideScheduler(at(22, 0), settings, null, 2, target);
+  assert.equal(catchup.action, "run");
+  assert.equal(catchup.reason, "scheduled");
+
+  const clean = { day, atMs: target, accountCount: 2, summary: { failed: 0 } };
+  const done = decideScheduler(at(9, 0), settings, clean, 2, target);
   assert.equal(done.action, "idle");
   assert.equal(done.reason, "done-today");
-  assert.equal(done.nextRunAtMs, new Date(2026, 11, 23, 8, 0, 0, 0).getTime());
+  assert.equal(done.nextRunAtMs, randomCheckinTargetFor(new Date(2026, 11, 23, 12, 0, 0).getTime(), 8));
 
-  const failed = { day, atMs: at(8, 0), accountCount: 2, summary: { failed: 1 } };
-  const waiting = decideScheduler(at(8, 10), settings, failed, 2);
+  const failed = { day, atMs: target, accountCount: 2, summary: { failed: 1 } };
+  const waiting = decideScheduler(target + 10 * 60_000, settings, failed, 2, target);
   assert.equal(waiting.action, "idle");
   assert.equal(waiting.reason, "retry-wait");
-  assert.equal(waiting.nextRunAtMs, at(8, 30));
-  const retry = decideScheduler(at(8, 31), settings, failed, 2);
+  assert.equal(waiting.nextRunAtMs, target + 30 * 60_000);
+  const retry = decideScheduler(target + 31 * 60_000, settings, failed, 2, target);
   assert.equal(retry.action, "run");
   assert.equal(retry.reason, "retry");
 
-  const changed = decideScheduler(at(8, 5), settings, clean, 3);
+  const changed = decideScheduler(target + 5 * 60_000, settings, clean, 3, target);
   assert.equal(changed.action, "run");
   assert.equal(changed.reason, "accounts-changed");
 
-  assert.equal(decideScheduler(at(9, 0), { ...settings, autoCheckin: false }, null, 2).reason, "auto-off");
-  assert.equal(decideScheduler(at(9, 0), settings, null, 0).reason, "no-accounts");
-  assert.equal(decideScheduler(at(23, 0), settings, null, 2).action, "run", "late launch catches up the same day");
+  assert.equal(decideScheduler(at(9, 0), { ...settings, autoCheckin: false }, null, 2, target).reason, "auto-off");
+  assert.equal(decideScheduler(at(9, 0), settings, null, 0, target).reason, "no-accounts");
+});
+
+test("random daily target varies by day and clamps midnight-crossing hours to the local day", () => {
+  const offsets = new Set();
+  for (let day = 1; day <= 30; day += 1) {
+    const noon = new Date(2026, 11, day, 12, 0, 0, 0).getTime();
+    const dayStart = new Date(2026, 11, day, 0, 0, 0, 0).getTime();
+    const nextDayStart = new Date(2026, 11, day + 1, 0, 0, 0, 0).getTime();
+    for (const hour of [0, 8, 23]) {
+      const center = new Date(2026, 11, day, hour, 0, 0, 0).getTime();
+      const target = randomCheckinTargetFor(noon, hour);
+      assert.ok(target >= dayStart && target < nextDayStart, `hour ${hour} day ${day} left local day`);
+      const lower = hour === 0 ? center : center - 30 * 60_000;
+      const upper = hour === 23 ? nextDayStart - 1 : center + 30 * 60_000;
+      assert.ok(target >= lower && target <= upper, `hour ${hour} day ${day} outside ±30 min window`);
+      if (hour === 8) offsets.add(target - center);
+    }
+  }
+  assert.ok(offsets.size > 10, "random offsets should vary across days");
+  assert.ok(Math.min(...offsets) >= -30 * 60_000 && Math.max(...offsets) <= 30 * 60_000);
+
+  // Each local day consumes exactly one target even for boundary hours.
+  const settingsMidnight = { ...DEFAULT_SETTINGS, autoCheckin: true, checkinHour: 0, retryMinutes: 30 };
+  const dayStart = new Date(2026, 11, 22, 0, 0, 0, 0).getTime();
+  const target0 = randomCheckinTargetFor(dayStart + 12 * 3600_000, 0);
+  const clean = { day: localDayKey(dayStart), atMs: target0, accountCount: 2, summary: { failed: 0 } };
+  assert.equal(decideScheduler(target0, settingsMidnight, clean, 2, target0).reason, "done-today");
+  assert.equal(decideScheduler(dayStart + 23 * 3600_000, settingsMidnight, null, 2, target0).action, "run");
 });
 
 test("settings validation and account selection", () => {
@@ -740,6 +789,46 @@ test("engine persists secret-free state, leaves the vault untouched, and sanitiz
     assert.equal(engine3.getState().settings.checkinHour, 9);
     assert.equal(engine3.getState().settings.autoCheckin, false);
     assert.throws(() => engine3.updateSettings({ checkinHour: 99 }), (error) => error instanceof CheckinError && error.code === "INVALID_ARGS");
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test("engine persists one daily random target across restarts and re-draws on hour change", async () => {
+  const home = tempDir("wbgc-random-");
+  try {
+    const vaultDir = path.join(home, "workbuddy-vault", "global");
+    makeVaultAccount(vaultDir, { id: "acct_alpha", name: "Alpha", accessToken: "TOKEN_ALPHA_SECRET", uid: "uid-a" });
+    const { fetchImpl } = makeFetch({
+      "POST /v2/billing/meter/checkin-activity-status": ok(statusPayload({ today_checked_in: true, today_credit: 25, total_credits: 125, cumulative_days: 3, streak_days: 3 })),
+      [`POST ${USER_RESOURCE_PATH}`]: resourcePayload([creditPackage({ CapacityRemain: 79, CycleCapacityRemain: 79 })]),
+    });
+    const logger = { info() {}, warn() {}, error() {} };
+
+    const engine = createEngine({ dshHome: home, fetchImpl, wait: async () => {}, logger, config: { checkinHour: 8 } });
+    const first = engine.getState().scheduler.randomTargetAtMs;
+    const center = new Date();
+    center.setHours(8, 0, 0, 0);
+    assert.ok(first >= center.getTime() - 30 * 60_000 && first <= center.getTime() + 30 * 60_000);
+    await engine.tick();
+    const statePath = path.join(home, "workbuddy-global-checkin", "state.json");
+    const saved = JSON.parse(readFileSync(statePath, "utf8"));
+    assert.equal(saved.dailyTarget.atMs, first);
+    assert.equal(saved.dailyTarget.day, localDayKey(Date.now()));
+    assert.equal(saved.dailyTarget.hour, 8);
+
+    // Restart with the same state: no re-draw.
+    const restarted = createEngine({ dshHome: home, fetchImpl, wait: async () => {}, logger, config: { checkinHour: 8 } });
+    assert.equal(restarted.getState().scheduler.randomTargetAtMs, first);
+
+    // Changing the selected hour recomputes that day's target within the new window.
+    restarted.updateSettings({ checkinHour: 9 });
+    const second = restarted.getState().scheduler.randomTargetAtMs;
+    const newCenter = new Date();
+    newCenter.setHours(9, 0, 0, 0);
+    assert.ok(second >= newCenter.getTime() - 30 * 60_000 && second <= newCenter.getTime() + 30 * 60_000);
+    const saved2 = JSON.parse(readFileSync(statePath, "utf8"));
+    assert.equal(saved2.dailyTarget.atMs, second);
   } finally {
     rmSync(home, { recursive: true, force: true });
   }
